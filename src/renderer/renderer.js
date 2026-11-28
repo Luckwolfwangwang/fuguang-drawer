@@ -87,6 +87,9 @@
     api.onClose(handleClose);
     api.onState(handleState);
     api.onEdge(applyEdge);
+    api.onDragging((value) => {
+      body.classList.toggle('dragging', !!value);
+    });
     api.onLayout((payload) => {
       if (payload && payload.edge) applyEdge(payload.edge);
     });
@@ -534,18 +537,22 @@
   // Events
   // -------------------------------------------------------------------
   function bindEvents() {
-    dragGrip.addEventListener('mousedown', (event) => {
+    dragGrip.addEventListener('pointerdown', (event) => {
       if (event.button !== 0) return;
       dragActive = true;
       body.classList.add('dragging');
+      try { dragGrip.setPointerCapture(event.pointerId); } catch { /* ignore */ }
       api.dragStart();
+      event.preventDefault();
     });
-    window.addEventListener('mouseup', () => {
+    const finishDrag = () => {
       if (!dragActive) return;
       dragActive = false;
       body.classList.remove('dragging');
       api.dragEnd();
-    });
+    };
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', finishDrag);
     renameOk.addEventListener('click', submitRename);
     renameCancel.addEventListener('click', closeRename);
     renameInput.addEventListener('keydown', (event) => {

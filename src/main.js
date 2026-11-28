@@ -115,6 +115,11 @@ let dragging = false;
 let dragEndTimer = null;
 let dragSafetyTimer = null;
 let dragStartPoint = null;
+let dragStartBounds = null;
+let stableBounds = null;
+let pointerDrag = false;
+let dragMoveTimer = null;
+let dragOffset = { x: 0, y: 0 };
 
 // ---------------------------------------------------------------------------
 // Logging
@@ -770,6 +775,7 @@ function applyLayout() {
   const b = getLayout();
   suppressMoveUntil = Date.now() + 700;
   win.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height }, false);
+  stableBounds = win.getBounds();
   win.webContents.send('drawer:layout', {
     width: b.width,
     height: b.height,
@@ -782,6 +788,14 @@ function applyLayout() {
 function onWindowMoved() {
   if (!win || win.isDestroyed() || quitting || collapsed) return;
   if (Date.now() < suppressMoveUntil) return;
+  if (pointerDrag) {
+    if (dragEndTimer) clearTimeout(dragEndTimer);
+    dragEndTimer = setTimeout(() => {
+      dragEndTimer = null;
+      endDrag(true);
+    }, 500);
+    return;
+  }
 
   // Draggable regions are non-client areas in Electron, so the renderer may
   // never receive mousedown/mouseup for the grip. Treat an actual window move
@@ -789,8 +803,10 @@ function onWindowMoved() {
   // the instant the pointer leaves the panel.
   if (!dragging) {
     dragging = true;
+    dragStartBounds = stableBounds ? { ...stableBounds } : win.getBounds();
     dragStartPoint = screen.getCursorScreenPoint();
     cancelScheduledClose();
+    if (win.webContents) win.webContents.send('drawer:dragging', true);
     if (dragSafetyTimer) clearTimeout(dragSafetyTimer);
     dragSafetyTimer = setTimeout(() => {
       dragSafetyTimer = null;
@@ -802,14 +818,33 @@ function onWindowMoved() {
   dragEndTimer = setTimeout(() => {
     dragEndTimer = null;
     endDrag(true);
-  }, 650);
+  }, 260);
+}
+
+function onWindowMovedEnd() {
+  if (pointerDrag) return;
+  if (!dragging) return;
+  if (dragEndTimer) {
+    clearTimeout(dragEndTimer);
+    dragEndTimer = null;
+  }
+  endDrag(true);
 }
 
 function startDrag() {
-  if (!win || win.isDestroyed()) return;
+  if (!win || win.isDestroyed() || dragging) return;
   dragging = true;
+  pointerDrag = true;
+  dragStartBounds = stableBounds ? { ...stableBounds } : win.getBounds();
   dragStartPoint = screen.getCursorScreenPoint();
+  const startBounds = win.getBounds();
+  dragOffset = {
+    x: dragStartPoint.x - startBounds.x,
+    y: dragStartPoint.y - startBounds.y,
+  };
+
   cancelScheduledClose();
+  if (win.webContents) win.webContents.send('drawer:dragging', true);
   if (moveSnapTimer) {
     clearTimeout(moveSnapTimer);
     moveSnapTimer = null;
@@ -823,14 +858,31 @@ function startDrag() {
     dragSafetyTimer = null;
     if (dragging) endDrag(false);
   }, 6000);
+
   win.setIgnoreMouseEvents(false);
   win.moveTop();
+  if (dragMoveTimer) clearInterval(dragMoveTimer);
+  dragMoveTimer = setInterval(() => {
+    if (!dragging || !pointerDrag || !win || win.isDestroyed()) return;
+    const point = screen.getCursorScreenPoint();
+    const x = Math.round(point.x - dragOffset.x);
+    const y = Math.round(point.y - dragOffset.y);
+    const bounds = win.getBounds();
+    if (bounds.x !== x || bounds.y !== y) {
+      try { win.setPosition(x, y, false); } catch { /* ignore */ }
+    }
+  }, 16);
   log('drag started');
 }
 
 function endDrag(snap = true) {
   if (!dragging) return;
   dragging = false;
+  pointerDrag = false;
+  if (dragMoveTimer) {
+    clearInterval(dragMoveTimer);
+    dragMoveTimer = null;
+  }
   if (dragEndTimer) {
     clearTimeout(dragEndTimer);
     dragEndTimer = null;
@@ -841,24 +893,34 @@ function endDrag(snap = true) {
   }
   if (snap && win && !win.isDestroyed() && !collapsed) snapToNearestEdge();
   dragStartPoint = null;
+  dragStartBounds = null;
+  if (win && !win.isDestroyed() && win.webContents) {
+    win.webContents.send('drawer:dragging', false);
+  }
   log('drag ended', { snap });
 }
 
 function snapToNearestEdge() {
   if (!win || win.isDestroyed() || collapsed) return;
+  const start = dragStartBounds || stableBounds;
+  if (!start) {
+    applyLayout();
+    return;
+  }
+  const now = win.getBounds();
   const point = screen.getCursorScreenPoint();
-  const start = dragStartPoint || point;
-  const dx = point.x - start.x;
-  const dy = point.y - start.y;
+  const cursorDx = dragStartPoint ? point.x - dragStartPoint.x : 0;
+  const cursorDy = dragStartPoint ? point.y - dragStartPoint.y : 0;
+  const dx = Math.abs(now.x - start.x) >= 10 ? now.x - start.x : cursorDx;
+  const dy = Math.abs(now.y - start.y) >= 10 ? now.y - start.y : cursorDy;
 
-  if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+  if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
     applyLayout();
     return;
   }
 
-  // QQ-style: use the dominant drag direction to pick an axis. A tall right
-  // panel's top edge is always near the top of the screen, so a pure geometry
-  // check would wrongly snap it to the top on every horizontal drag.
+  // Use the actual window displacement, not the pointer position. This makes
+  // vertical drags reliable even when the window is as tall as the screen.
   let edge;
   if (Math.abs(dx) >= Math.abs(dy)) {
     edge = dx < 0 ? 'left' : 'right';
@@ -911,8 +973,9 @@ function createWindow() {
   win.setSkipTaskbar(true);
   win.setIgnoreMouseEvents(true, { forward: true });
   win.loadFile(RENDERER_PATH);
+  stableBounds = win.getBounds();
   win.on('move', onWindowMoved);
-  win.on('moved', onWindowMoved);
+  win.on('moved', onWindowMovedEnd);
 
   win.once('ready-to-show', () => {
     if (!win || win.isDestroyed()) return;

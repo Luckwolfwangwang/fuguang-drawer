@@ -40,5 +40,6 @@ contextBridge.exposeInMainWorld('fuguang', {
   onToast: (cb) => on('app:toast', cb),
   onLayout: (cb) => on('drawer:layout', cb),
   onEdge: (cb) => on('drawer:edge', cb),
+  onDragging: (cb) => on('drawer:dragging', cb),
   onBackdrop: (cb) => on('drawer:backdrop', cb),
 });
