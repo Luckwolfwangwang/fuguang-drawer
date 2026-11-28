@@ -1043,6 +1043,172 @@ body.restoring .restore-overlay { opacity: 1; visibility: visible; }
 .toast.error { border-color: rgba(255, 130, 130, .32); color: rgba(255, 210, 210, .92); }
 
 /* ------------------------------------------------------------------ */
+/* Drag grip                                                           */
+/* ------------------------------------------------------------------ */
+.drag-grip {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 32px;
+  margin-left: auto;
+  margin-right: 2px;
+  display: grid;
+  grid-template-columns: repeat(2, 3px);
+  gap: 3px;
+  place-content: center;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  color: rgba(255, 255, 255, .52);
+  -webkit-app-region: drag;
+  cursor: grab;
+  transition: background .2s ease, border-color .2s ease, color .2s ease;
+}
+.drag-grip:hover {
+  color: rgba(255, 255, 255, .9);
+  background: rgba(255, 255, 255, .08);
+  border-color: rgba(255, 255, 255, .14);
+}
+.drag-grip:active { cursor: grabbing; }
+.drag-grip i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* ------------------------------------------------------------------ */
+/* Edge placement                                                      */
+/* ------------------------------------------------------------------ */
+body.edge-left .handle {
+  left: 0;
+  right: auto;
+  border-radius: 0 18px 18px 0;
+  border-left: 0;
+  border-right: 1px solid rgba(255, 255, 255, .26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .55),
+    inset -1px 0 0 rgba(255, 255, 255, .18),
+    10px 0 34px rgba(0, 0, 0, .26),
+    2px 0 12px rgba(0, 0, 0, .16);
+}
+body.edge-left .handle::before {
+  border-radius: 0 14px 14px 0;
+  border-left: 0;
+  border-right: 1px solid rgba(255, 255, 255, .10);
+}
+body.edge-left.open .handle { transform: translate(-26px, -50%) scale(.92); }
+
+body.edge-top .handle,
+body.edge-bottom .handle {
+  top: auto;
+  right: auto;
+  left: 50%;
+  width: 200px;
+  height: 18px;
+  transform: translateX(-50%);
+  border-radius: 0 0 18px 18px;
+  border-top: 0;
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, .5),
+    inset 0 1px 0 rgba(255, 255, 255, .16),
+    0 10px 34px rgba(0, 0, 0, .26),
+    0 2px 12px rgba(0, 0, 0, .16);
+}
+body.edge-top .handle { top: 0; }
+body.edge-bottom .handle {
+  top: auto;
+  bottom: 0;
+  border-radius: 18px 18px 0 0;
+  border-top: 1px solid rgba(255, 255, 255, .26);
+  border-bottom: 0;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .55),
+    inset 0 -1px 0 rgba(255, 255, 255, .16),
+    0 -10px 34px rgba(0, 0, 0, .26),
+    0 -2px 12px rgba(0, 0, 0, .16);
+}
+body.edge-top .handle::before,
+body.edge-bottom .handle::before {
+  inset: 2px 7px;
+  border-radius: 0 0 14px 14px;
+  border-top: 0;
+  border-right: 0;
+  border-left: 0;
+}
+body.edge-bottom .handle::before {
+  border-radius: 14px 14px 0 0;
+  border-top: 1px solid rgba(255, 255, 255, .10);
+  border-bottom: 0;
+}
+body.edge-top .handle-grip,
+body.edge-bottom .handle-grip {
+  flex-direction: row;
+  gap: 3px;
+}
+body.edge-top .handle-grip i,
+body.edge-bottom .handle-grip i {
+  width: 1.5px;
+  height: 7px;
+}
+body.edge-top .handle-lamp,
+body.edge-bottom .handle-lamp {
+  top: 50%;
+  margin-top: -2.5px;
+  margin-left: 0;
+}
+body.edge-top .handle-lamp { left: 14px; }
+body.edge-bottom .handle-lamp { right: 14px; left: auto; }
+body.edge-top .handle-tail,
+body.edge-bottom .handle-tail { display: none; }
+body.edge-top.open .handle { transform: translate(-50%, -26px) scale(.92); }
+body.edge-bottom.open .handle { transform: translate(-50%, 26px) scale(.92); }
+
+body.edge-left .drawer {
+  left: 10px;
+  right: auto;
+  transform: translate3d(calc(-100% - 70px), 0, 0) scale(.975);
+}
+body.edge-left.open .drawer { transform: translate3d(0, 0, 0) scale(1); }
+
+body.edge-top .drawer,
+body.edge-bottom .drawer {
+  left: 10px;
+  right: 10px;
+  width: auto;
+  height: clamp(260px, 58vh, 420px);
+}
+body.edge-top .drawer {
+  top: 10px;
+  bottom: auto;
+  transform: translate3d(0, calc(-100% - 70px), 0) scale(.975);
+}
+body.edge-bottom .drawer {
+  top: auto;
+  bottom: 10px;
+  transform: translate3d(0, calc(100% + 70px), 0) scale(.975);
+}
+body.edge-top.open .drawer,
+body.edge-bottom.open .drawer { transform: translate3d(0, 0, 0) scale(1); }
+body.edge-top.expanded .drawer,
+body.edge-bottom.expanded .drawer { height: calc(100% - 20px); }
+
+body.edge-left #hint {
+  left: 26px;
+  right: auto;
+  transform: translate(-10px, -50%);
+}
+body.edge-left.hint #hint { transform: translate(0, -50%); }
+body.edge-top #hint,
+body.edge-bottom #hint {
+  left: 50%;
+  right: auto;
+  transform: translate(-50%, -8px);
+}
+body.edge-top #hint { top: 24px; }
+body.edge-bottom #hint { top: auto; bottom: 24px; transform: translate(-50%, 8px); }
+body.edge-top.hint #hint { transform: translate(-50%, 0); }
+body.edge-bottom.hint #hint { transform: translate(-50%, 0); }
+
+/* ------------------------------------------------------------------ */
 /* Animation                                                           */
 /* ------------------------------------------------------------------ */
 @keyframes itemIn {

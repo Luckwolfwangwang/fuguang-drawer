@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('fuguang', {
   requestClose: () => ipcRenderer.send('drawer:request-close'),
   requestCollapse: () => ipcRenderer.send('drawer:request-collapse'),
   requestOpen: (expanded) => ipcRenderer.send('drawer:request-open', !!expanded),
+  setEdge: (edge) => ipcRenderer.invoke('drawer:set-edge', edge),
+  dragStart: () => ipcRenderer.send('drawer:drag-start'),
   hoverEnter: () => ipcRenderer.send('drawer:hover-enter'),
   restore: () => ipcRenderer.invoke('drawer:restore'),
   hintSeen: () => ipcRenderer.send('app:hint-seen'),
@@ -36,5 +38,6 @@ contextBridge.exposeInMainWorld('fuguang', {
   onError: (cb) => on('app:error', cb),
   onToast: (cb) => on('app:toast', cb),
   onLayout: (cb) => on('drawer:layout', cb),
+  onEdge: (cb) => on('drawer:edge', cb),
   onBackdrop: (cb) => on('drawer:backdrop', cb),
 });

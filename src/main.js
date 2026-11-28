@@ -109,6 +109,8 @@ let edgeSince = 0;
 let desktopCheckBusy = false;
 let lastDesktopCheck = 0;
 let lastDesktopActive = false;
+let suppressMoveUntil = 0;
+let moveSnapTimer = null;
 
 // ---------------------------------------------------------------------------
 // Logging
@@ -144,6 +146,7 @@ function loadState() {
     aiTools: {},
     aiExcluded: {},
     desktopOnlyHover: true,
+    edge: 'right',
   };
   try {
     return { ...defaults, ...JSON.parse(fs.readFileSync(stateFile, 'utf8')) };
@@ -709,25 +712,99 @@ async function refreshBackdrop(force = false) {
 function getLayout() {
   const display = screen.getPrimaryDisplay();
   const area = display.workArea;
-  const width = Math.max(420, Math.min(660, Math.round(area.width / 3)));
-  return {
-    x: area.x + area.width - width,
-    y: area.y,
-    width,
-    height: area.height,
-    area,
-  };
+  const edge = getEdge();
+  const sideWidth = Math.max(420, Math.min(660, Math.round(area.width / 3)));
+  const sideHeight = Math.max(380, Math.min(620, Math.round(area.height * 0.45)));
+  let x = area.x;
+  let y = area.y;
+  let width = sideWidth;
+  let height = area.height;
+
+  if (edge === 'left') {
+    x = area.x;
+  } else if (edge === 'top' || edge === 'bottom') {
+    width = area.width;
+    height = sideHeight;
+    x = area.x;
+    y = edge === 'top' ? area.y : area.y + area.height - sideHeight;
+  } else {
+    x = area.x + area.width - sideWidth;
+  }
+
+  return { x, y, width, height, area, edge };
+}
+
+function getEdge() {
+  const value = state && state.edge;
+  return value === 'left' || value === 'top' || value === 'bottom' ? value : 'right';
+}
+
+function sendEdge() {
+  if (!win || win.isDestroyed()) return;
+  try { win.webContents.send('drawer:edge', getEdge()); } catch { /* ignore */ }
+}
+
+function setEdge(edge) {
+  if (edge !== 'left' && edge !== 'right' && edge !== 'top' && edge !== 'bottom') return;
+  if (getEdge() === edge) {
+    applyLayout();
+    return;
+  }
+  state.edge = edge;
+  saveState({ edge });
+  applyLayout();
+  sendEdge();
+  refreshTrayMenu();
+  log('edge changed:', edge);
 }
 
 function applyLayout() {
   if (!win || win.isDestroyed()) return;
   const b = getLayout();
+  suppressMoveUntil = Date.now() + 700;
   win.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height }, false);
   win.webContents.send('drawer:layout', {
     width: b.width,
     height: b.height,
     workArea: b.area,
+    edge: b.edge,
   });
+  sendEdge();
+}
+
+function onWindowMoved() {
+  if (!win || win.isDestroyed() || quitting || collapsed) return;
+  if (Date.now() < suppressMoveUntil) return;
+  if (moveSnapTimer) clearTimeout(moveSnapTimer);
+  moveSnapTimer = setTimeout(() => {
+    moveSnapTimer = null;
+    snapToNearestEdge();
+  }, 320);
+}
+
+function snapToNearestEdge() {
+  if (!win || win.isDestroyed() || collapsed) return;
+  const area = screen.getPrimaryDisplay().workArea;
+  const point = screen.getCursorScreenPoint();
+  const distances = {
+    left: Math.abs(point.x - area.x),
+    right: Math.abs(point.x - (area.x + area.width)),
+    top: Math.abs(point.y - area.y),
+    bottom: Math.abs(point.y - (area.y + area.height)),
+  };
+  let edge = 'right';
+  let best = Infinity;
+  for (const key of ['left', 'right', 'top', 'bottom']) {
+    if (distances[key] < best) {
+      best = distances[key];
+      edge = key;
+    }
+  }
+  if (edge === getEdge()) {
+    applyLayout();
+  } else {
+    setEdge(edge);
+  }
 }
 
 function createWindow() {
@@ -741,7 +818,7 @@ function createWindow() {
     transparent: true,
     backgroundColor: '#00000000',
     resizable: false,
-    movable: false,
+    movable: true,
     minimizable: false,
     maximizable: false,
     fullscreenable: false,
@@ -769,6 +846,8 @@ function createWindow() {
   win.setSkipTaskbar(true);
   win.setIgnoreMouseEvents(true, { forward: true });
   win.loadFile(RENDERER_PATH);
+  win.on('move', onWindowMoved);
+  win.on('moved', onWindowMoved);
 
   win.once('ready-to-show', () => {
     if (!win || win.isDestroyed()) return;
@@ -856,7 +935,7 @@ function openDrawer(withExpanded = false) {
   win.moveTop();
   collapsed = false;
   outsideSince = 0;
-  if (withExpanded) expanded = true;
+  if (withExpanded || getEdge() === 'top' || getEdge() === 'bottom') expanded = true;
   win.webContents.send('drawer:open', { expanded, firstRun: !state.hasSeenHint });
   log('open drawer', { expanded });
 }
@@ -903,6 +982,20 @@ function checkDesktopActive(callback) {
   });
 }
 
+function isCursorOnEdge(pt, b, edge) {
+  if (edge === 'left') {
+    return pt.x >= b.x - 2 && pt.x <= b.x + 24
+      && Math.abs(pt.y - (b.y + b.height / 2)) <= 145;
+  }
+  if (edge === 'top' || edge === 'bottom') {
+    const edgeY = edge === 'top' ? b.y : b.y + b.height;
+    return Math.abs(pt.x - (b.x + b.width / 2)) <= 110
+      && Math.abs(pt.y - edgeY) <= 26;
+  }
+  return pt.x >= b.x + b.width - 24 && pt.x <= b.x + b.width + 2
+    && Math.abs(pt.y - (b.y + b.height / 2)) <= 145;
+}
+
 function startHoverWatcher() {
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(() => {
@@ -913,10 +1006,9 @@ function startHoverWatcher() {
     const b = win.getBounds();
 
     if (collapsed) {
-      const inEdge = pt.x >= b.x + b.width - 24 && pt.x <= b.x + b.width + 2;
-      const center = b.y + b.height / 2;
-      const inY = Math.abs(pt.y - center) <= 145;
-      if (!inEdge || !inY) {
+      const edge = getEdge();
+      const inEdge = isCursorOnEdge(pt, b, edge);
+      if (!inEdge) {
         edgeSince = 0;
         lastDesktopCheck = 0;
         lastDesktopActive = false;
@@ -941,9 +1033,7 @@ function startHoverWatcher() {
         if (!active || !win || win.isDestroyed() || !collapsed || quitting || restoring) return;
         const p = screen.getCursorScreenPoint();
         const bb = win.getBounds();
-        const stillInEdge = p.x >= bb.x + bb.width - 24 && p.x <= bb.x + bb.width + 2;
-        const stillInY = Math.abs(p.y - (bb.y + bb.height / 2)) <= 145;
-        if (stillInEdge && stillInY) openDrawer(false);
+        if (isCursorOnEdge(p, bb, edge)) openDrawer(false);
       });
     } else if (!win.isFocused()) {
       const inside = pt.x >= b.x - 4 && pt.x <= b.x + b.width + 4
@@ -961,32 +1051,49 @@ function startHoverWatcher() {
 // ---------------------------------------------------------------------------
 // Tray
 // ---------------------------------------------------------------------------
+function buildTrayMenu() {
+  return Menu.buildFromTemplate([
+    { label: '打开浮光抽屉（Ctrl+Alt+D）', click: () => openDrawer(true) },
+    {
+      label: '贴边位置',
+      submenu: [
+        { label: '右侧', type: 'radio', checked: getEdge() === 'right', click: () => setEdge('right') },
+        { label: '左侧', type: 'radio', checked: getEdge() === 'left', click: () => setEdge('left') },
+        { label: '顶部', type: 'radio', checked: getEdge() === 'top', click: () => setEdge('top') },
+        { label: '底部', type: 'radio', checked: getEdge() === 'bottom', click: () => setEdge('bottom') },
+      ],
+    },
+    { label: '修复显示（重建玻璃条）', click: () => repairWindow() },
+    { label: '重新扫描桌面图标', click: () => { refreshData().catch(() => {}); } },
+    {
+      label: '鼠标悬停唤出',
+      type: 'checkbox',
+      checked: true,
+      click: (item) => { hoverEnabled = item.checked; },
+    },
+    {
+      label: '悬停仅在桌面生效',
+      type: 'checkbox',
+      checked: !state || state.desktopOnlyHover !== false,
+      click: (item) => {
+        saveState({ desktopOnlyHover: item.checked });
+      },
+    },
+    { type: 'separator' },
+    { label: '归还桌面图标并退出', click: () => quitWithRestore() },
+  ]);
+}
+
+function refreshTrayMenu() {
+  if (!tray) return;
+  try { tray.setContextMenu(buildTrayMenu()); } catch (err) { log('tray refresh failed:', err.message); }
+}
+
 function setupTray() {
   try {
     tray = new Tray(nativeImage.createFromPath(ICON_PATH));
     tray.setToolTip(`${APP_TITLE} · 桌面图标收纳`);
-    const menu = Menu.buildFromTemplate([
-      { label: '打开浮光抽屉（Ctrl+Alt+D）', click: () => openDrawer(true) },
-      { label: '修复显示（重建玻璃条）', click: () => repairWindow() },
-      { label: '重新扫描桌面图标', click: () => { refreshData().catch(() => {}); } },
-      {
-        label: '鼠标悬停唤出',
-        type: 'checkbox',
-        checked: true,
-        click: (item) => { hoverEnabled = item.checked; },
-      },
-      {
-        label: '悬停仅在桌面生效',
-        type: 'checkbox',
-        checked: !state || state.desktopOnlyHover !== false,
-        click: (item) => {
-          saveState({ desktopOnlyHover: item.checked });
-        },
-      },
-      { type: 'separator' },
-      { label: '归还桌面图标并退出', click: () => quitWithRestore() },
-    ]);
-    tray.setContextMenu(menu);
+    tray.setContextMenu(buildTrayMenu());
     tray.on('click', () => openDrawer(true));
     tray.on('double-click', () => openDrawer(true));
   } catch (err) {
@@ -1134,6 +1241,7 @@ function setupIpc() {
     try {
       if (!dataset) await scanDesktop();
       sendData();
+      sendEdge();
       win.webContents.send('drawer:state', { open: !collapsed, expanded, firstRun: !state.hasSeenHint });
     } catch (err) {
       log('renderer ready scan failed:', err.message);
@@ -1214,6 +1322,18 @@ function setupIpc() {
   ipcMain.on('drawer:rename-state', (_event, value) => {
     renameOpen = !!value;
     if (!renameOpen) cancelScheduledClose();
+  });
+
+  ipcMain.handle('drawer:set-edge', (_event, edge) => {
+    setEdge(edge);
+    return { ok: true, edge: getEdge() };
+  });
+
+  ipcMain.on('drawer:drag-start', () => {
+    if (!win || win.isDestroyed()) return;
+    win.setIgnoreMouseEvents(false);
+    win.focus();
+    win.moveTop();
   });
 
   ipcMain.on('icon:context', (_event, id) => {

@@ -33,6 +33,7 @@
   const footerHint = document.getElementById('footerHint');
   const clockText = document.getElementById('clockText');
   const restoreBtn = document.getElementById('restoreBtn');
+  const dragGrip = document.getElementById('dragGrip');
   const toastEl = document.getElementById('toast');
 
   const CATEGORY_FALLBACK = {
@@ -84,6 +85,10 @@
     api.onOpen(handleOpen);
     api.onClose(handleClose);
     api.onState(handleState);
+    api.onEdge(applyEdge);
+    api.onLayout((payload) => {
+      if (payload && payload.edge) applyEdge(payload.edge);
+    });
     api.onBackdrop((payload) => {
       if (!payload || !payload.dataUrl) return;
       backdrop.style.backgroundImage = `url("${payload.dataUrl}")`;
@@ -508,6 +513,13 @@
     }
   }
 
+  function applyEdge(edge) {
+    if (edge !== 'left' && edge !== 'right' && edge !== 'top' && edge !== 'bottom') return;
+    body.classList.remove('edge-left', 'edge-right', 'edge-top', 'edge-bottom');
+    body.classList.add(`edge-${edge}`);
+    body.dataset.edge = edge;
+  }
+
   function setExpanded(value, notify = true) {
     expanded = !!value;
     body.classList.toggle('expanded', expanded);
@@ -521,6 +533,7 @@
   // Events
   // -------------------------------------------------------------------
   function bindEvents() {
+    dragGrip.addEventListener('mousedown', () => api.dragStart());
     renameOk.addEventListener('click', submitRename);
     renameCancel.addEventListener('click', closeRename);
     renameInput.addEventListener('keydown', (event) => {

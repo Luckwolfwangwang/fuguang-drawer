@@ -7,7 +7,7 @@
 <title>浮光抽屉</title>
 <link rel="stylesheet" href="styles.css">
 </head>
-<body>
+<body class="edge-right">
 <div id="stage">
   <div id="handle" class="handle" aria-hidden="true">
     <span class="handle-lamp"></span>
@@ -17,7 +17,7 @@
 
   <div id="hint" class="hint">
     <span class="hint-dot"></span>
-    <span>移入右侧 · 唤出抽屉</span>
+    <span>移入玻璃条 · 唤出抽屉</span>
     <span id="hintCount" class="hint-count">0</span>
   </div>
 
@@ -43,6 +43,9 @@
                 <span id="subtitleText">正在整理桌面…</span>
               </div>
             </div>
+          </div>
+          <div id="dragGrip" class="drag-grip" role="button" tabindex="0" title="拖动到屏幕任意边缘" aria-label="拖动到屏幕任意边缘">
+            <i></i><i></i><i></i><i></i><i></i><i></i>
           </div>
           <button id="restoreBtn" class="restore-btn" type="button" title="把所有图标放回桌面原来的位置并退出">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v5h5M20 15V10h-5M5.6 13.4A7 7 0 0 0 18.4 16M18.4 10.6A7 7 0 0 0 5.6 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
