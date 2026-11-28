@@ -30,6 +30,9 @@ const ICON_HELPER_PATH = path.join(ROOT, 'scripts', 'extract-icons.ps1');
 const ICON_DLL_PATH = path.join(ROOT, 'scripts', 'IconExtractor.dll');
 const DESKTOP_CHECK_PATH = path.join(ROOT, 'scripts', 'DesktopCheck.exe');
 const EDGE_DWELL_MS = 320;
+const EDGE_SNAP_ZONE = 30;
+const STRIP_WIDTH = 26;
+const STRIP_LENGTH = 220;
 const GUARD_VBS_PATH = path.join(ROOT, 'scripts', 'restore-at-login.vbs');
 const REG_EXE = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
 const RUNONCE_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce';
@@ -741,6 +744,29 @@ function getLayout() {
   return { x, y, width, height, area, edge };
 }
 
+function getCollapsedBounds() {
+  const area = screen.getPrimaryDisplay().workArea;
+  const edge = getEdge();
+  if (edge === 'left' || edge === 'right') {
+    return {
+      x: edge === 'left' ? area.x : area.x + area.width - STRIP_WIDTH,
+      y: area.y + Math.round((area.height - STRIP_LENGTH) / 2),
+      width: STRIP_WIDTH,
+      height: STRIP_LENGTH,
+      area,
+      edge,
+    };
+  }
+  return {
+    x: area.x + Math.round((area.width - STRIP_LENGTH) / 2),
+    y: edge === 'top' ? area.y : area.y + area.height - STRIP_WIDTH,
+    width: STRIP_LENGTH,
+    height: STRIP_WIDTH,
+    area,
+    edge,
+  };
+}
+
 function getEdge() {
   const value = state && state.edge;
   return value === 'left' || value === 'top' || value === 'bottom' ? value : 'right';
@@ -770,9 +796,9 @@ function setEdge(edge) {
   log('edge changed:', edge);
 }
 
-function applyLayout() {
+function applyLayout(full = !collapsed) {
   if (!win || win.isDestroyed()) return;
-  const b = getLayout();
+  const b = full ? getLayout() : getCollapsedBounds();
   suppressMoveUntil = Date.now() + 700;
   win.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height }, false);
   stableBounds = win.getBounds();
@@ -909,23 +935,32 @@ function snapToNearestEdge() {
   }
   const now = win.getBounds();
   const point = screen.getCursorScreenPoint();
+  const area = screen.getPrimaryDisplay().workArea;
   const cursorDx = dragStartPoint ? point.x - dragStartPoint.x : 0;
   const cursorDy = dragStartPoint ? point.y - dragStartPoint.y : 0;
   const dx = Math.abs(now.x - start.x) >= 10 ? now.x - start.x : cursorDx;
   const dy = Math.abs(now.y - start.y) >= 10 ? now.y - start.y : cursorDy;
 
-  if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
-    applyLayout();
-    return;
-  }
+  // If the pointer is actually at an edge, that edge wins. This is important
+  // for the top edge: the drag handle is near the top, so a small horizontal
+  // jitter could otherwise make a vertical drag look like a horizontal one.
+  let edge = null;
+  if (point.y <= area.y + EDGE_SNAP_ZONE) edge = 'top';
+  else if (point.y >= area.y + area.height - EDGE_SNAP_ZONE) edge = 'bottom';
+  else if (point.x <= area.x + EDGE_SNAP_ZONE) edge = 'left';
+  else if (point.x >= area.x + area.width - EDGE_SNAP_ZONE) edge = 'right';
+  log('snap probe', { point, area, now, start, dx, dy, edge });
 
-  // Use the actual window displacement, not the pointer position. This makes
-  // vertical drags reliable even when the window is as tall as the screen.
-  let edge;
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    edge = dx < 0 ? 'left' : 'right';
-  } else {
-    edge = dy < 0 ? 'top' : 'bottom';
+  if (!edge) {
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+      applyLayout();
+      return;
+    }
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      edge = dx < 0 ? 'left' : 'right';
+    } else {
+      edge = dy < 0 ? 'top' : 'bottom';
+    }
   }
   if (edge === getEdge()) {
     applyLayout();
@@ -935,7 +970,7 @@ function snapToNearestEdge() {
 }
 
 function createWindow() {
-  const bounds = getLayout();
+  const bounds = getCollapsedBounds();
   const options = {
     x: bounds.x,
     y: bounds.y,
@@ -961,7 +996,6 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: false,
       spellcheck: false,
-      backgroundThrottling: false,
     },
   };
   if (IS_WIN) options.backgroundMaterial = 'none';
@@ -1054,6 +1088,7 @@ function createWindow() {
 
 function openDrawer(withExpanded = false) {
   if (!win || win.isDestroyed() || quitting) return;
+  if (collapsed) applyLayout(true);
   if (win.isMinimized()) win.restore();
   if (Date.now() - lastBackdropAt > 9000) {
     refreshBackdrop().catch(() => {});
@@ -1094,6 +1129,7 @@ function closeDrawer() {
   setTimeout(() => {
     if (collapsed && win && !win.isDestroyed() && !restoring) {
       win.setIgnoreMouseEvents(true, { forward: true });
+      applyLayout(false);
     }
   }, 520);
   log('close drawer');
@@ -1110,18 +1146,19 @@ function checkDesktopActive(callback) {
   });
 }
 
-function isCursorOnEdge(pt, b, edge) {
+function isCursorOnEdge(pt, edge) {
+  const area = screen.getPrimaryDisplay().workArea;
   if (edge === 'left') {
-    return pt.x >= b.x - 2 && pt.x <= b.x + 24
-      && Math.abs(pt.y - (b.y + b.height / 2)) <= 145;
+    return pt.x >= area.x - 2 && pt.x <= area.x + 24
+      && Math.abs(pt.y - (area.y + area.height / 2)) <= 145;
   }
   if (edge === 'top' || edge === 'bottom') {
-    const edgeY = edge === 'top' ? b.y : b.y + b.height;
-    return Math.abs(pt.x - (b.x + b.width / 2)) <= 110
+    const edgeY = edge === 'top' ? area.y : area.y + area.height;
+    return Math.abs(pt.x - (area.x + area.width / 2)) <= 110
       && Math.abs(pt.y - edgeY) <= 26;
   }
-  return pt.x >= b.x + b.width - 24 && pt.x <= b.x + b.width + 2
-    && Math.abs(pt.y - (b.y + b.height / 2)) <= 145;
+  return pt.x >= area.x + area.width - 24 && pt.x <= area.x + area.width + 2
+    && Math.abs(pt.y - (area.y + area.height / 2)) <= 145;
 }
 
 function startHoverWatcher() {
@@ -1135,7 +1172,7 @@ function startHoverWatcher() {
 
     if (collapsed) {
       const edge = getEdge();
-      const inEdge = isCursorOnEdge(pt, b, edge);
+      const inEdge = isCursorOnEdge(pt, edge);
       if (!inEdge) {
         edgeSince = 0;
         lastDesktopCheck = 0;
@@ -1160,8 +1197,7 @@ function startHoverWatcher() {
       checkDesktopActive((active) => {
         if (!active || !win || win.isDestroyed() || !collapsed || quitting || restoring) return;
         const p = screen.getCursorScreenPoint();
-        const bb = win.getBounds();
-        if (isCursorOnEdge(p, bb, edge)) openDrawer(false);
+        if (isCursorOnEdge(p, edge)) openDrawer(false);
       });
     } else if (!win.isFocused()) {
       const inside = pt.x >= b.x - 4 && pt.x <= b.x + b.width + 4
@@ -1173,7 +1209,7 @@ function startHoverWatcher() {
         if (Date.now() - outsideSince > 900) scheduleClose(0);
       }
     }
-  }, 90);
+  }, 110);
 }
 
 // ---------------------------------------------------------------------------
