@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('fuguang', {
   requestOpen: (expanded) => ipcRenderer.send('drawer:request-open', !!expanded),
   setEdge: (edge) => ipcRenderer.invoke('drawer:set-edge', edge),
   dragStart: () => ipcRenderer.send('drawer:drag-start'),
+  dragEnd: () => ipcRenderer.send('drawer:drag-end'),
   hoverEnter: () => ipcRenderer.send('drawer:hover-enter'),
   restore: () => ipcRenderer.invoke('drawer:restore'),
   hintSeen: () => ipcRenderer.send('app:hint-seen'),

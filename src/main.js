@@ -111,6 +111,10 @@ let lastDesktopCheck = 0;
 let lastDesktopActive = false;
 let suppressMoveUntil = 0;
 let moveSnapTimer = null;
+let dragging = false;
+let dragEndTimer = null;
+let dragSafetyTimer = null;
+let dragStartPoint = null;
 
 // ---------------------------------------------------------------------------
 // Logging
@@ -202,9 +206,7 @@ function nudgeWindow() {
   if (!win || win.isDestroyed()) return;
   try {
     const bounds = win.getBounds();
-    // A one-pixel resize forces Chromium/DWM to create and paint a fresh
-    // surface. Without this, a window restored at login can stay topmost but
-    // completely blank until the user resizes or moves it.
+    suppressMoveUntil = Date.now() + 800;
     win.setBounds({ ...bounds, width: bounds.width + 1 }, false);
     setTimeout(() => {
       if (win && !win.isDestroyed()) {
@@ -746,6 +748,7 @@ function sendEdge() {
 
 function setEdge(edge) {
   if (edge !== 'left' && edge !== 'right' && edge !== 'top' && edge !== 'bottom') return;
+  if (!win || win.isDestroyed()) return;
   if (getEdge() === edge) {
     applyLayout();
     return;
@@ -753,6 +756,10 @@ function setEdge(edge) {
   state.edge = edge;
   saveState({ edge });
   applyLayout();
+  if (!collapsed && (edge === 'top' || edge === 'bottom') && !expanded) {
+    expanded = true;
+    win.webContents.send('drawer:open', { expanded: true, firstRun: !state.hasSeenHint });
+  }
   sendEdge();
   refreshTrayMenu();
   log('edge changed:', edge);
@@ -775,30 +782,88 @@ function applyLayout() {
 function onWindowMoved() {
   if (!win || win.isDestroyed() || quitting || collapsed) return;
   if (Date.now() < suppressMoveUntil) return;
-  if (moveSnapTimer) clearTimeout(moveSnapTimer);
-  moveSnapTimer = setTimeout(() => {
+
+  // Draggable regions are non-client areas in Electron, so the renderer may
+  // never receive mousedown/mouseup for the grip. Treat an actual window move
+  // as the start of a drag; this also keeps the drawer from auto-collapsing
+  // the instant the pointer leaves the panel.
+  if (!dragging) {
+    dragging = true;
+    dragStartPoint = screen.getCursorScreenPoint();
+    cancelScheduledClose();
+    if (dragSafetyTimer) clearTimeout(dragSafetyTimer);
+    dragSafetyTimer = setTimeout(() => {
+      dragSafetyTimer = null;
+      if (dragging) endDrag(false);
+    }, 6000);
+    log('drag detected');
+  }
+  if (dragEndTimer) clearTimeout(dragEndTimer);
+  dragEndTimer = setTimeout(() => {
+    dragEndTimer = null;
+    endDrag(true);
+  }, 650);
+}
+
+function startDrag() {
+  if (!win || win.isDestroyed()) return;
+  dragging = true;
+  dragStartPoint = screen.getCursorScreenPoint();
+  cancelScheduledClose();
+  if (moveSnapTimer) {
+    clearTimeout(moveSnapTimer);
     moveSnapTimer = null;
-    snapToNearestEdge();
-  }, 320);
+  }
+  if (dragEndTimer) {
+    clearTimeout(dragEndTimer);
+    dragEndTimer = null;
+  }
+  if (dragSafetyTimer) clearTimeout(dragSafetyTimer);
+  dragSafetyTimer = setTimeout(() => {
+    dragSafetyTimer = null;
+    if (dragging) endDrag(false);
+  }, 6000);
+  win.setIgnoreMouseEvents(false);
+  win.moveTop();
+  log('drag started');
+}
+
+function endDrag(snap = true) {
+  if (!dragging) return;
+  dragging = false;
+  if (dragEndTimer) {
+    clearTimeout(dragEndTimer);
+    dragEndTimer = null;
+  }
+  if (dragSafetyTimer) {
+    clearTimeout(dragSafetyTimer);
+    dragSafetyTimer = null;
+  }
+  if (snap && win && !win.isDestroyed() && !collapsed) snapToNearestEdge();
+  dragStartPoint = null;
+  log('drag ended', { snap });
 }
 
 function snapToNearestEdge() {
   if (!win || win.isDestroyed() || collapsed) return;
-  const area = screen.getPrimaryDisplay().workArea;
   const point = screen.getCursorScreenPoint();
-  const distances = {
-    left: Math.abs(point.x - area.x),
-    right: Math.abs(point.x - (area.x + area.width)),
-    top: Math.abs(point.y - area.y),
-    bottom: Math.abs(point.y - (area.y + area.height)),
-  };
-  let edge = 'right';
-  let best = Infinity;
-  for (const key of ['left', 'right', 'top', 'bottom']) {
-    if (distances[key] < best) {
-      best = distances[key];
-      edge = key;
-    }
+  const start = dragStartPoint || point;
+  const dx = point.x - start.x;
+  const dy = point.y - start.y;
+
+  if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+    applyLayout();
+    return;
+  }
+
+  // QQ-style: use the dominant drag direction to pick an axis. A tall right
+  // panel's top edge is always near the top of the screen, so a pure geometry
+  // check would wrongly snap it to the top on every horizontal drag.
+  let edge;
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    edge = dx < 0 ? 'left' : 'right';
+  } else {
+    edge = dy < 0 ? 'top' : 'bottom';
   }
   if (edge === getEdge()) {
     applyLayout();
@@ -942,7 +1007,7 @@ function openDrawer(withExpanded = false) {
 
 let closeTimer = null;
 function scheduleClose(delay = 650) {
-  if (collapsed || restoring || contextMenuOpen || shellMenuOpen || renameOpen) return;
+  if (collapsed || restoring || contextMenuOpen || shellMenuOpen || renameOpen || dragging) return;
   if (closeTimer) clearTimeout(closeTimer);
   closeTimer = setTimeout(() => {
     closeTimer = null;
@@ -958,7 +1023,7 @@ function cancelScheduledClose() {
 }
 
 function closeDrawer() {
-  if (collapsed || contextMenuOpen || shellMenuOpen || renameOpen || !win || win.isDestroyed()) return;
+  if (collapsed || contextMenuOpen || shellMenuOpen || renameOpen || dragging || !win || win.isDestroyed()) return;
   collapsed = true;
   expanded = false;
   outsideSince = 0;
@@ -1000,7 +1065,7 @@ function startHoverWatcher() {
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = setInterval(() => {
     if (!win || win.isDestroyed() || quitting || restoring) return;
-    if (contextMenuOpen || shellMenuOpen || renameOpen) return;
+    if (contextMenuOpen || shellMenuOpen || renameOpen || dragging) return;
     if (!hoverEnabled) return;
     const pt = screen.getCursorScreenPoint();
     const b = win.getBounds();
@@ -1330,10 +1395,11 @@ function setupIpc() {
   });
 
   ipcMain.on('drawer:drag-start', () => {
-    if (!win || win.isDestroyed()) return;
-    win.setIgnoreMouseEvents(false);
-    win.focus();
-    win.moveTop();
+    startDrag();
+  });
+
+  ipcMain.on('drawer:drag-end', () => {
+    endDrag(true);
   });
 
   ipcMain.on('icon:context', (_event, id) => {

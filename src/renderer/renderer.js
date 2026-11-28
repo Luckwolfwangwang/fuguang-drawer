@@ -59,6 +59,7 @@
   let restoreBusy = false;
   let renameItem = null;
   let renameBusy = false;
+  let dragActive = false;
 
   let toastTimer = null;
   let hintTimer = null;
@@ -533,7 +534,18 @@
   // Events
   // -------------------------------------------------------------------
   function bindEvents() {
-    dragGrip.addEventListener('mousedown', () => api.dragStart());
+    dragGrip.addEventListener('mousedown', (event) => {
+      if (event.button !== 0) return;
+      dragActive = true;
+      body.classList.add('dragging');
+      api.dragStart();
+    });
+    window.addEventListener('mouseup', () => {
+      if (!dragActive) return;
+      dragActive = false;
+      body.classList.remove('dragging');
+      api.dragEnd();
+    });
     renameOk.addEventListener('click', submitRename);
     renameCancel.addEventListener('click', closeRename);
     renameInput.addEventListener('keydown', (event) => {
