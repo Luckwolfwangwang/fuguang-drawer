@@ -29,7 +29,7 @@ const HELPER_PATH = path.join(ROOT, 'scripts', 'desktop-icons.ps1');
 const ICON_HELPER_PATH = path.join(ROOT, 'scripts', 'extract-icons.ps1');
 const ICON_DLL_PATH = path.join(ROOT, 'scripts', 'IconExtractor.dll');
 const DESKTOP_CHECK_PATH = path.join(ROOT, 'scripts', 'DesktopCheck.exe');
-const EDGE_DWELL_MS = 320;
+const EDGE_DWELL_MS = 100;
 const EDGE_SNAP_ZONE = 30;
 const STRIP_WIDTH = 26;
 const STRIP_LENGTH = 220;
@@ -1179,8 +1179,25 @@ function startHoverWatcher() {
         lastDesktopActive = false;
         return;
       }
-      if (!edgeSince) edgeSince = Date.now();
-      if (Date.now() - edgeSince < EDGE_DWELL_MS) return;
+      const now = Date.now();
+      if (!edgeSince) {
+        edgeSince = now;
+        // Start the foreground check immediately, in parallel with the dwell
+        // timer. This removes the helper-process startup latency from the
+        // moment the drawer actually opens.
+        if ((!state || state.desktopOnlyHover !== false) && !desktopCheckBusy) {
+          checkDesktopActive((active) => {
+            if (!active || !win || win.isDestroyed() || !collapsed || quitting || restoring) return;
+            const wait = Math.max(0, EDGE_DWELL_MS - (Date.now() - edgeSince));
+            setTimeout(() => {
+              if (!win || win.isDestroyed() || !collapsed || quitting || restoring) return;
+              const p = screen.getCursorScreenPoint();
+              if (isCursorOnEdge(p, edge)) openDrawer(false);
+            }, wait);
+          });
+        }
+      }
+      if (now - edgeSince < EDGE_DWELL_MS) return;
 
       if (!state || state.desktopOnlyHover === false) {
         openDrawer(false);
@@ -1188,8 +1205,7 @@ function startHoverWatcher() {
       }
 
       if (desktopCheckBusy) return;
-      const now = Date.now();
-      if (now - lastDesktopCheck < 700) {
+      if (lastDesktopCheck && now - lastDesktopCheck < 1200) {
         if (lastDesktopActive) openDrawer(false);
         return;
       }
@@ -1209,7 +1225,7 @@ function startHoverWatcher() {
         if (Date.now() - outsideSince > 900) scheduleClose(0);
       }
     }
-  }, 110);
+  }, 55);
 }
 
 // ---------------------------------------------------------------------------

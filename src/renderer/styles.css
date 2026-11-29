@@ -180,9 +180,9 @@ body.hint #hint {
   opacity: 0;
   pointer-events: none;
   transition:
-    transform .58s var(--spring),
-    opacity .28s ease,
-    height .58s var(--spring);
+    transform .34s var(--spring),
+    opacity .18s ease,
+    height .34s var(--spring);
   will-change: transform, height;
   z-index: 10;
 }
